@@ -64,6 +64,15 @@ abstract class CodeAnnotatedTextBuilder(
   val additionalDictionary: Set<String>
     get() = this.additionalDictionaryEntries
 
+  // Source ranges, relative to the code passed to addCode(), of markup that must
+  // not be replaced automatically: the delimiters of an inline command and
+  // markup inside its argument. CodeActionProvider consults these so that
+  // replacing a word does not delete the delimiters or nested markup.
+  private val inlineMarkupRangeList = ArrayList<Pair<Int, Int>>()
+
+  val inlineMarkupRanges: List<Pair<Int, Int>>
+    get() = this.inlineMarkupRangeList
+
   // Finalized parts awaiting emission into LanguageTool's AnnotatedTextBuilder.
   // Emission is deferred to build() so the dictionary masker can match entries
   // over the *assembled* plain text — a phrase wrapped over a Markdown soft
@@ -106,6 +115,13 @@ abstract class CodeAnnotatedTextBuilder(
 
   protected fun addDictionaryEntry(entry: String) {
     additionalDictionaryEntries.add(entry)
+  }
+
+  protected fun recordInlineMarkup(
+    startPos: Int,
+    endPos: Int,
+  ) {
+    if (endPos > startPos) this.inlineMarkupRangeList.add(Pair(startPos, endPos))
   }
 
   override fun addText(text: String?): CodeAnnotatedTextBuilder {

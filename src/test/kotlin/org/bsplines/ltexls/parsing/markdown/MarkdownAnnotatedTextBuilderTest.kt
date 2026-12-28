@@ -11,8 +11,17 @@ package org.bsplines.ltexls.parsing.markdown
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
 import org.bsplines.ltexls.settings.Settings
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class MarkdownAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("markdown") {
+  @Test
+  fun testLatexCommandSettingsDoNotAffectMarkdown() {
+    val code = "This is *emphasized* text with `inline code`.\n"
+    val settings =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+    assertEquals(buildAnnotatedText(code).plainText, buildAnnotatedText(code, settings).plainText)
+  }
+
   @Test
   fun testBasicMarkdown() {
     assertPlainText(

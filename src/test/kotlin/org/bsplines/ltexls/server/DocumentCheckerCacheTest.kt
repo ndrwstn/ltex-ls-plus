@@ -17,6 +17,7 @@ import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.languagetool.markup.TextPart
 import java.util.logging.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,6 +45,114 @@ class DocumentCheckerCacheTest {
       )
     }
     assertEquals(first.first.size, second.first.size)
+  }
+
+  @Test
+  fun testInlineCommandAcrossParagraphBoundaryInvalidatesCache() {
+    val settings =
+      Settings(
+        _latexCommands = mapOf(Pair("\\editorial[]", "inline")),
+        _logLevel = Level.FINEST,
+      )
+    val checker = DocumentChecker(SettingsManager(settings), FragmentCache())
+    val uri = "untitled:inline-boundary.tex"
+    val oldCode = "First \\editorial[c\n\nlassification]\n"
+    val oldDocument = createDocument(uri, "latex", oldCode)
+    val first = checker.check(oldDocument)
+    val oldParagraph: AnnotatedTextFragment =
+      first.second.first { it.codeFragment.code.contains("lassification]") }
+    assertTrue(oldParagraph.inlineMarkupRanges.isNotEmpty())
+    assertTrue(
+      oldParagraph.annotatedText.parts.any {
+        (it.type == TextPart.Type.MARKUP) && (it.part == "]")
+      },
+    )
+
+    val newCode = "First \\something[c\n\nlassification]\n"
+    val newDocument = createDocument(uri, "latex", newCode)
+    val second = checker.check(newDocument)
+    val newParagraph: AnnotatedTextFragment =
+      second.second.first { it.codeFragment.code.contains("lassification]") }
+    assertTrue(newParagraph.inlineMarkupRanges.isEmpty())
+    assertTrue(
+      newParagraph.annotatedText.parts.none {
+        (it.type == TextPart.Type.MARKUP) && (it.part == "]")
+      },
+    )
+  }
+
+  @Test
+  fun testCitationInsertionDoesNotInvalidateOrdinaryParagraphCache() {
+    val checker = sharedChecker()
+    val uri = "untitled:citation-cache.tex"
+    val oldCode =
+      "First \\cite{case1}.\n\n" +
+        "Second \\cite{case2}.\n"
+    val first = checker.check(createDocument(uri, "latex", oldCode))
+    assertEquals(2, first.second.size)
+    val firstSecondParagraph: AnnotatedTextFragment =
+      first.second.first { it.codeFragment.code.contains("Second") }
+    assertEquals("Second Dummy1. ", firstSecondParagraph.annotatedText.plainText)
+
+    val newCode =
+      "First \\cite{case0} \\cite{case1}.\n\n" +
+        "Second \\cite{case2}.\n"
+    val second = checker.check(createDocument(uri, "latex", newCode))
+    val secondSecondParagraph: AnnotatedTextFragment =
+      second.second.first { it.codeFragment.code.contains("Second") }
+
+    assertEquals(
+      firstSecondParagraph.codeFragment.code,
+      secondSecondParagraph.codeFragment.code,
+    )
+    assertSame(
+      firstSecondParagraph.annotatedText,
+      secondSecondParagraph.annotatedText,
+      "An unchanged ordinary paragraph should still be served from the cache",
+    )
+  }
+
+  @Test
+  fun testInlineMarkupRangesSurviveCache() {
+    val settings =
+      Settings(
+        _latexCommands = mapOf(Pair("\\editorial[]", "inline")),
+        _logLevel = Level.FINEST,
+      )
+    val checker = DocumentChecker(SettingsManager(settings), FragmentCache())
+    val code =
+      "First \\editorial[c]lassifcation here.\n\n" +
+        "Second \\editorial[c]lassifcation there.\n"
+    val document = createDocument("untitled:inline.tex", "latex", code)
+
+    val first = checker.check(document)
+    val second = checker.check(document)
+
+    val unknownWords: List<LanguageToolRuleMatch> =
+      first.first.filter { it.isUnknownWordRule() }
+    assertEquals(2, unknownWords.size)
+    val expectedStarts: List<Int> =
+      listOf(code.indexOf("c]lassifcation"), code.lastIndexOf("c]lassifcation")).sorted()
+    assertEquals(expectedStarts, unknownWords.map { it.fromPos }.sorted())
+
+    assertTrue(first.second.all { it.inlineMarkupRanges.isNotEmpty() })
+    for (fragment in first.second) {
+      val cachedFragment: AnnotatedTextFragment =
+        second.second.first { it.codeFragment.code == fragment.codeFragment.code }
+      assertEquals(fragment.inlineMarkupRanges, cachedFragment.inlineMarkupRanges)
+    }
+
+    for (match in unknownWords) {
+      val fragment: AnnotatedTextFragment =
+        second.second.first { it.codeFragment.contains(match) }
+      val relativeStart: Int = match.fromPos - fragment.codeFragment.fromPos
+      assertTrue(
+        fragment.intersectsInlineMarkup(
+          relativeStart,
+          match.toPos - fragment.codeFragment.fromPos,
+        ),
+      )
+    }
   }
 
   // paragraphCacheEnabled = false disables only result reuse: nothing is stored

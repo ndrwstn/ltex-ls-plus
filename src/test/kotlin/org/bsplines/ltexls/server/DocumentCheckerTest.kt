@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@Suppress("LargeClass")
 class DocumentCheckerTest {
   @Test
   @Suppress("LongMethod")
@@ -113,6 +114,70 @@ class DocumentCheckerTest {
     assertOriginalAndPlainTextWords("latex", "The \\v{S}ekki\n", "\\v{S}ekki", "\u0160ekki")
     assertOriginalAndPlainTextWords("latex", "The Sekk\\v{S}\n", "Sekk\\v{S}", "Sekk\u0160")
     assertOriginalAndPlainTextWords("latex", "This is \\textbf{an} test.\n", "an", "an")
+  }
+
+  @Test
+  fun testInlineLatexCommand() {
+    val settings: Settings =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+
+    val validDocument: LtexTextDocumentItem =
+      createDocument("latex", "The \\editorial[c]lassification was correct.\n")
+    val validResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      checkDocument(validDocument, settings)
+    assertTrue(
+      validResult.first.none { it.isUnknownWordRule() },
+      "The reconstructed word should be checked as one valid word; got: " +
+        validResult.first.mapNotNull { it.ruleId },
+    )
+
+    val invalidCode = "The \\editorial[c]lassifcation was incorrect.\n"
+    val invalidDocument: LtexTextDocumentItem = createDocument("latex", invalidCode)
+    val invalidResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      checkDocument(invalidDocument, settings)
+    val unknownWordMatches: List<LanguageToolRuleMatch> =
+      invalidResult.first.filter { it.isUnknownWordRule() }
+    assertEquals(1, unknownWordMatches.size)
+    val fromPos: Int = invalidCode.indexOf("c]lassifcation")
+    val toPos: Int = fromPos + "c]lassifcation".length
+    assertEquals(fromPos, unknownWordMatches[0].fromPos)
+    assertEquals(toPos, unknownWordMatches[0].toPos)
+    assertEquals(
+      "classifcation",
+      invalidResult.second.first().getSubstringOfPlainText(
+        unknownWordMatches[0].fromPos,
+        unknownWordMatches[0].toPos,
+      ),
+    )
+
+    val magicCommentDocument: LtexTextDocumentItem =
+      createDocument(
+        "latex",
+        "% LTeX: latex.commands.\\editorial[]=inline\n" +
+          "The \\editorial[c]lassification was correct.\n",
+      )
+    val magicCommentResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      checkDocument(magicCommentDocument)
+    assertTrue(
+      magicCommentResult.first.none { it.isUnknownWordRule() },
+      "The magic comment should enable the inline action; got: " +
+        magicCommentResult.first.mapNotNull { it.ruleId },
+    )
+
+    val magicCommentResetDocument: LtexTextDocumentItem =
+      createDocument(
+        "latex",
+        "% LTeX: latex.commands.\\editorial[]=inline\n" +
+          "The \\editorial[c]lassification was correct.\n" +
+          "% LTeX: latex.commands.\\editorial[]=#\n" +
+          "The \\editorial[c]lassification was correct.\n",
+      )
+    val magicCommentResetResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      checkDocument(magicCommentResetDocument)
+    assertTrue(
+      magicCommentResetResult.first.any { it.isUnknownWordRule() },
+      "Restoring the command should bring back its ordinary behavior",
+    )
   }
 
   @Test

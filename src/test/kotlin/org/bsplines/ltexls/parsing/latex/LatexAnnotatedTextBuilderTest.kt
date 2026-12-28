@@ -10,6 +10,9 @@ package org.bsplines.ltexls.parsing.latex
 
 import org.bsplines.ltexls.parsing.AnnotatedTextFragment
 import org.bsplines.ltexls.parsing.CodeAnnotatedTextBuilderTest
+import org.bsplines.ltexls.parsing.CodeFragment
+import org.bsplines.ltexls.server.LtexLanguageServer
+import org.bsplines.ltexls.server.LtexTextDocumentItem
 import org.bsplines.ltexls.settings.Settings
 import org.languagetool.markup.AnnotatedText
 import org.languagetool.markup.TextPart
@@ -605,6 +608,321 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
     val parts = annotatedText.getParts()
     assertEquals(1, parts.size)
     assertEquals(TextPart.Type.TEXT, parts[0].type)
+  }
+
+  @Test
+  @Suppress("LongMethod")
+  fun testInlineCommandArguments() {
+    val inlineEditorial =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+
+    assertPlainText("\\editorial[c]lassification", "classification", inlineEditorial)
+    assertPlainText("\\editorial[inter]national", "international", inlineEditorial)
+    assertPlainText("defendant\\editorial[s]", "defendants", inlineEditorial)
+    assertPlainText("author\\editorial[iz]ation", "authorization", inlineEditorial)
+    assertPlainText("\\editorial[c]lassifcation", "classifcation", inlineEditorial)
+    assertPlainText("A\\editorial[B]C\\editorial[D]E", "ABCDE", inlineEditorial)
+    assertPlainText("\\editorial[a]\\editorial[b]", "ab", inlineEditorial)
+    assertPlainText("\\editorial[word]", "word", inlineEditorial)
+    assertPlainText(
+      "\\editorial[The] defendant appeared.",
+      "The defendant appeared.",
+      inlineEditorial,
+    )
+    assertPlainText("A\\editorial[]B", "AB", inlineEditorial)
+    assertPlainText("\\editorial[]", "", inlineEditorial)
+  }
+
+  @Test
+  fun testInlineCommandPartStructure() {
+    val inlineEditorial =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+    val annotatedText: AnnotatedText =
+      buildAnnotatedText("\\editorial[c]lassification", inlineEditorial)
+    val parts: List<TextPart> = annotatedText.getParts()
+
+    assertEquals(6, parts.size)
+    assertEquals(TextPart.Type.MARKUP, parts[0].type)
+    assertEquals("\\editorial[", parts[0].part)
+    assertEquals(TextPart.Type.FAKE_CONTENT, parts[1].type)
+    assertEquals("", parts[1].part)
+    assertEquals(TextPart.Type.TEXT, parts[2].type)
+    assertEquals("c", parts[2].part)
+    assertEquals(TextPart.Type.MARKUP, parts[3].type)
+    assertEquals("]", parts[3].part)
+    assertEquals(TextPart.Type.FAKE_CONTENT, parts[4].type)
+    assertEquals("", parts[4].part)
+    assertEquals(TextPart.Type.TEXT, parts[5].type)
+    assertEquals("lassification", parts[5].part)
+  }
+
+  @Test
+  @Suppress("LongMethod")
+  fun testInlineCommandDelimitersAndText() {
+    val inlineEditorial =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+    val inlineBrace = Settings(_latexCommands = mapOf(Pair("\\insert{}", "inline")))
+    val inlineParen = Settings(_latexCommands = mapOf(Pair("\\custom()", "inline")))
+    val inlineNested =
+      Settings(
+        _latexCommands =
+          mapOf(
+            Pair("\\editorial[]", "inline"),
+            Pair("\\insert{}", "inline"),
+          ),
+      )
+
+    assertPlainText("pre\\insert{fix}es", "prefixes", inlineBrace)
+    assertPlainText("\\insert{mid}dle", "middle", inlineBrace)
+    assertPlainText("pre\\editorial[fix]es", "prefixes", inlineEditorial)
+    assertPlainText("foo\\custom(bar)baz", "foobarbaz", inlineParen)
+
+    assertPlainText("The \\editorial[c]lassification", "The classification", inlineEditorial)
+    assertPlainText("\\editorial[The] defendant", "The defendant", inlineEditorial)
+    assertPlainText("\\editorial[c] lassification", "c lassification", inlineEditorial)
+    assertPlainText(
+      "The \\editorial[c]lassification, done.",
+      "The classification, done.",
+      inlineEditorial,
+    )
+    assertPlainText("\\editorial[AbC]deF", "AbCdeF", inlineEditorial)
+    assertPlainText("\\editorial[\u00e9]tage", "\u00e9tage", inlineEditorial)
+    assertPlainText("\\editorial[\ud835\udd18]nicode", "\ud835\udd18nicode", inlineEditorial)
+    assertPlainText(
+      "\\editorial[\\textbf{important}]",
+      "important",
+      inlineEditorial,
+    )
+    assertPlainText(
+      "\\editorial[cl\\textbf{assifcation}]",
+      "classifcation",
+      inlineEditorial,
+    )
+    assertPlainText("\\editorial[a\\insert{b}c]", "abc", inlineNested)
+    assertPlainText("\\insert{a\\editorial[b]c}", "abc", inlineNested)
+
+    val inlineAllDelimiters =
+      Settings(
+        _latexCommands =
+          mapOf(
+            Pair("\\editorial[]", "inline"),
+            Pair("\\editorial{}", "inline"),
+            Pair("\\editorial()", "inline"),
+          ),
+      )
+    assertPlainText(
+      "\\editorial[a]\\editorial{b}\\editorial(c)",
+      "abc",
+      inlineAllDelimiters,
+    )
+
+    val inlineBraceOnly =
+      Settings(_latexCommands = mapOf(Pair("\\editorial{}", "inline")))
+    assertPlainText("\\editorial[a]\\editorial{b}", "[a]b", inlineBraceOnly)
+  }
+
+  @Test
+  fun testInlineCommandCommentsAndMultiline() {
+    val inlineEditorial =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+
+    assertPlainText(
+      "\\editorial[c]lass% comment\nification",
+      "classification",
+      inlineEditorial,
+    )
+    assertPlainText("\\editorial[multi\nline]", "multi line", inlineEditorial)
+    assertPlainText("\\editorial[a% comment\nb]", "ab", inlineEditorial)
+    assertPlainText(
+      "\\editorial[c% This comment contains a ]\n]lassification",
+      "classification",
+      inlineEditorial,
+    )
+    assertPlainText("\\editorial[a\\%b]", "a%b", inlineEditorial)
+    assertPlainText("\\editorial[c% comment ]", "[c", inlineEditorial)
+
+    val inlineBrace = Settings(_latexCommands = mapOf(Pair("\\insert{}", "inline")))
+    assertPlainText("\\insert{a% } comment\n}b", "ab", inlineBrace)
+  }
+
+  @Test
+  @Suppress("LongMethod")
+  fun testInlineCommandEdgeCases() {
+    val inlineEditorial =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+    val inlineBrace = Settings(_latexCommands = mapOf(Pair("\\insert{}", "inline")))
+
+    // Escaped delimiter inside a brace argument is markup, not the closing one.
+    assertPlainText("\\insert{a\\}b}", "ab", inlineBrace)
+    assertPlainText("\\editorial[\\verb|x]|", "Dummy0", inlineEditorial)
+
+    // Malformed or incomplete input falls back to ordinary behavior.
+    assertPlainText("\\editorial[c", "[c", inlineEditorial)
+    assertPlainText("\\editorial[c]]", "c]", inlineEditorial)
+    assertPlainText("\\insert{", "", inlineBrace)
+    assertPlainText("\\editorial[\\textbf{test}", "[test", inlineEditorial)
+
+    // A missing optional argument behaves as an unmatched command.
+    assertPlainText("\\editorial x", " x", inlineEditorial)
+
+    // Zero-argument and multi-argument signatures are ignored.
+    val inlineZero = Settings(_latexCommands = mapOf(Pair("\\editorial", "inline")))
+    val inlineMulti = Settings(_latexCommands = mapOf(Pair("\\foobar{}{}", "inline")))
+    assertPlainText("\\editorial{x}", "x", inlineZero)
+    assertPlainText("\\foobar{first}{second}", "first second", inlineMulti)
+
+    // Longest match still wins over a shorter inline signature.
+    val inlineFootnote = Settings(_latexCommands = mapOf(Pair("\\footnote[]", "inline")))
+    assertPlainText("\\footnote[a]{b}", "", inlineFootnote)
+
+    // A later equal-length user signature still takes precedence.
+    val inlineColorbox = Settings(_latexCommands = mapOf(Pair("\\colorbox{}", "inline")))
+    assertPlainText("\\colorbox{abc}", "abc", inlineColorbox)
+
+    // Without an inline configuration, the command keeps its ordinary behavior.
+    assertPlainText("[c]lassification", "[c]lassification", Settings())
+    assertPlainText("\\unknown[c]lassification", "[c]lassification", Settings())
+    assertPlainText("\\editorial[c]lassification", "[c]lassification", Settings())
+  }
+
+  @Test
+  @Suppress("LongMethod")
+  fun testInlineCommandSourceMapping() {
+    val settings = Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+
+    val code = "The \\editorial[c]lassification was correct."
+    val fragment = buildInlineFragment(code, settings)
+    val plainText = fragment.annotatedText.plainText
+    assertEquals("The classification was correct.", plainText)
+
+    // The original source is reconstructible from the annotated parts.
+    assertEquals(
+      code,
+      fragment.annotatedText.parts
+        .filter { it.type != TextPart.Type.FAKE_CONTENT }
+        .joinToString("") { it.part },
+    )
+
+    val wordStart: Int = code.indexOf("c]lassification")
+    val wordEnd: Int = wordStart + "c]lassification".length
+    val plainWordStart: Int = plainText.indexOf("classification")
+    assertEquals("The", fragment.getSubstringOfPlainText(0, 3))
+    assertEquals(
+      "classification",
+      fragment.getSubstringOfPlainText(wordStart, wordEnd),
+    )
+    assertEquals(
+      plainWordStart,
+      AnnotatedTextFragment.getPlainTextPosition(fragment.annotatedText, wordStart, false),
+    )
+    assertEquals(
+      plainWordStart + "classification".length,
+      AnnotatedTextFragment.getPlainTextPosition(fragment.annotatedText, wordEnd, true),
+    )
+
+    val afterStart: Int = code.indexOf("was")
+    assertEquals("was", fragment.getSubstringOfPlainText(afterStart, afterStart + 3))
+
+    val insideCode = "A \\editorial[word] B."
+    val insideFragment = buildInlineFragment(insideCode, settings)
+    val insideStart: Int = insideCode.indexOf("word")
+    assertEquals(
+      "word",
+      insideFragment.getSubstringOfPlainText(insideStart, insideStart + "word".length),
+    )
+
+    val mixedCode =
+      "Caf\u00e9 \\editorial[te]h and \\editorial[o]ther.\n" +
+        "\tSecond \\editorial[li]ne here.\n"
+    val mixedFragment = buildInlineFragment(mixedCode, settings)
+    assertEquals(
+      "Caf\u00e9 teh and other. Second line here. ",
+      mixedFragment.annotatedText.plainText,
+    )
+    val tehStart: Int = mixedCode.indexOf("te]h")
+    assertEquals(
+      "teh",
+      mixedFragment.getSubstringOfPlainText(tehStart, tehStart + "te]h".length),
+    )
+    val otherStart: Int = mixedCode.indexOf("o]ther")
+    assertEquals(
+      "other",
+      mixedFragment.getSubstringOfPlainText(otherStart, otherStart + "o]ther".length),
+    )
+    val secondStart: Int = mixedCode.indexOf("Second")
+    assertEquals(
+      "Second",
+      mixedFragment.getSubstringOfPlainText(secondStart, secondStart + "Second".length),
+    )
+    val lineStart: Int = mixedCode.indexOf("li]ne")
+    assertEquals(
+      "line",
+      mixedFragment.getSubstringOfPlainText(lineStart, lineStart + "li]ne".length),
+    )
+
+    val supplementaryCode = "\ud835\udd18 \\editorial[c]lassification"
+    val supplementaryFragment = buildInlineFragment(supplementaryCode, settings)
+    val supplementaryStart: Int = supplementaryCode.indexOf("c]lassification")
+    assertEquals(
+      "classification",
+      supplementaryFragment.getSubstringOfPlainText(
+        supplementaryStart,
+        supplementaryStart + "c]lassification".length,
+      ),
+    )
+  }
+
+  private fun buildInlineFragment(
+    code: String,
+    settings: Settings,
+  ): AnnotatedTextFragment {
+    val builder = LatexAnnotatedTextBuilder("latex")
+    builder.setSettings(settings)
+    val annotatedText: AnnotatedText = builder.addCode(code).build()
+    val document =
+      LtexTextDocumentItem(LtexLanguageServer(), "untitled:test.tex", "latex", 1, code)
+    val codeFragment = CodeFragment("latex", code, 0, settings)
+    return AnnotatedTextFragment(
+      annotatedText,
+      codeFragment,
+      document,
+      builder.additionalDictionary,
+      builder.inlineMarkupRanges,
+    )
+  }
+
+  @Test
+  fun testInlineCommandCompatibility() {
+    val settings =
+      Settings(
+        _latexCommands = mapOf(Pair("\\editorial[]", "inline")),
+        _latexEnvironments = mapOf(Pair("foobar", "ignore")),
+      )
+
+    // Inline arguments are not prose in math mode, ignored environments or
+    // verbatim-like content.
+    assertPlainText("This is \$x \\editorial[c]lass\$ math.", "This is Ina0 math.", settings)
+    assertPlainText(
+      "\\begin{foobar}\\editorial[c]lass\\end{foobar}",
+      "",
+      settings,
+    )
+    assertPlainText("\\verb|\\editorial[c]lass|", "Dummy0", settings)
+
+    // Existing placeholder and ordinary formatting behavior is unchanged.
+    assertPlainText("\\cite{test} \\editorial[c]lass", "Dummy0 class", settings)
+    assertPlainText("\\textbf{test}", "test", settings)
+  }
+
+  @Test
+  fun testInlineCommandConsecutiveParsingOnSameBuilder() {
+    val builder = LatexAnnotatedTextBuilder("latex")
+    builder.setSettings(Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline"))))
+    builder.addCode("\\editorial[a]b")
+    builder.addCode("\\editorial[c]d")
+    val annotatedText: AnnotatedText = builder.build()
+
+    assertEquals("abcd", annotatedText.plainText)
   }
 
   private fun assertOriginalTextPositions(

@@ -31,6 +31,8 @@ class LatexAnnotatedTextBuilder(
   private var ignoreEnvironmentEndRegex: Regex? = null
   private var modeStack: ArrayDeque<Mode> = ArrayDeque(listOf(Mode.ParagraphText))
   private var curMode: Mode = Mode.ParagraphText
+  private val inlineArgumentCloserPositions: ArrayDeque<Int> = ArrayDeque()
+  private var inlineArgumentDepth = 0
 
   private val commandSignatures: MutableList<LatexCommandSignature> =
     ArrayList(LatexAnnotatedTextBuilderDefaults.DEFAULT_LATEX_COMMAND_SIGNATURES)
@@ -45,6 +47,8 @@ class LatexAnnotatedTextBuilder(
   override fun setSettings(settings: Settings) {
     super.setSettings(settings)
     this.language = settings.languageShortCode
+    this.inlineArgumentCloserPositions.clear()
+    this.inlineArgumentDepth = 0
 
     this.commandSignatures.clear()
     this.commandSignatures.addAll(
@@ -52,31 +56,22 @@ class LatexAnnotatedTextBuilder(
     )
 
     for ((key: String, actionString: String) in settings.latexCommands) {
-      var dummyGenerator: DummyGenerator = DummyGenerator.getInstance()
+      val actionAndGenerator: Pair<LatexCommandSignature.Action, DummyGenerator> =
+        parseLatexCommandAction(actionString) ?: continue
+      val action: LatexCommandSignature.Action = actionAndGenerator.first
+      val commandSignature: LatexCommandSignature =
+        LatexCommandSignature(key, action, actionAndGenerator.second)
 
-      val action: LatexCommandSignature.Action =
-        when (actionString) {
-          "default" -> {
-            LatexCommandSignature.Action.Default
-          }
-
-          "ignore" -> {
-            LatexCommandSignature.Action.Ignore
-          }
-
-          "dummy", "pluralDummy", "vowelDummy" -> {
-            val plural: Boolean = (actionString == "pluralDummy")
-            val vowel: Boolean = (actionString == "vowelDummy")
-            dummyGenerator = DummyGenerator.getInstance(plural = plural, vowel = vowel)
-            LatexCommandSignature.Action.Dummy
-          }
-
-          else -> {
-            continue
-          }
-        }
-
-      this.commandSignatures.add(LatexCommandSignature(key, action, dummyGenerator))
+      // Inline preserves the contents of one argument. A signature with no
+      // argument or several arguments is ignored rather than guessed at, so the
+      // command keeps its ordinary behavior. No warning is logged, matching the
+      // handling of unknown action strings above.
+      if (
+        (action != LatexCommandSignature.Action.Inline) ||
+        (commandSignature.argumentTypes.size == 1)
+      ) {
+        this.commandSignatures.add(commandSignature)
+      }
     }
 
     this.commandSignatureMap = createCommandSignatureMap(this.commandSignatures)
@@ -102,6 +97,36 @@ class LatexAnnotatedTextBuilder(
     this.environmentSignatureMap = createCommandSignatureMap(this.environmentSignatures)
   }
 
+  private fun parseLatexCommandAction(
+    actionString: String,
+  ): Pair<LatexCommandSignature.Action, DummyGenerator>? =
+    when (actionString) {
+      "default" -> {
+        Pair(LatexCommandSignature.Action.Default, DummyGenerator.getInstance())
+      }
+
+      "ignore" -> {
+        Pair(LatexCommandSignature.Action.Ignore, DummyGenerator.getInstance())
+      }
+
+      "inline" -> {
+        Pair(LatexCommandSignature.Action.Inline, DummyGenerator.getInstance())
+      }
+
+      "dummy", "pluralDummy", "vowelDummy" -> {
+        val plural: Boolean = (actionString == "pluralDummy")
+        val vowel: Boolean = (actionString == "vowelDummy")
+        Pair(
+          LatexCommandSignature.Action.Dummy,
+          DummyGenerator.getInstance(plural = plural, vowel = vowel),
+        )
+      }
+
+      else -> {
+        null
+      }
+    }
+
   override fun addText(text: String?): LatexAnnotatedTextBuilder {
     super.addText(text)
     if (text?.isNotEmpty() == true) textAdded(text)
@@ -109,6 +134,7 @@ class LatexAnnotatedTextBuilder(
   }
 
   override fun addMarkup(markup: String?): LatexAnnotatedTextBuilder {
+    recordMarkupInsideInlineArgument(markup)
     super.addMarkup(markup)
 
     if (markup?.isNotEmpty() == true) {
@@ -127,6 +153,9 @@ class LatexAnnotatedTextBuilder(
     markup: String?,
     interpretAs: String?,
   ): LatexAnnotatedTextBuilder {
+    if (interpretAs?.isNotEmpty() == true) {
+      recordMarkupInsideInlineArgument(markup)
+    }
     super.addMarkup(markup, interpretAs)
 
     if (interpretAs?.isNotEmpty() == true) {
@@ -137,12 +166,20 @@ class LatexAnnotatedTextBuilder(
     return this
   }
 
+  private fun recordMarkupInsideInlineArgument(markup: String?) {
+    if ((this.inlineArgumentDepth > 0) && (markup?.isNotEmpty() == true)) {
+      recordInlineMarkup(this.pos, this.pos + markup.length)
+    }
+  }
+
   @Suppress("ComplexMethod")
   override fun processCharacter() {
     this.curMode = this.modeStack.last()
     this.isMathCharTrivial = false
 
-    if (isIgnoreEnvironmentMode(this.curMode)) {
+    if (tryProcessInlineArgumentCloser()) {
+      // The closing delimiter was emitted as markup.
+    } else if (isIgnoreEnvironmentMode(this.curMode)) {
       processIgnoredEnvironmentContents()
     } else if ((this.codeLanguageId == "rsweave") && isRsweaveMode(this.curMode)) {
       val rsweaveEnd: String = matchFromPositionAsString(RSWEAVE_END_REGEX)
@@ -478,7 +515,12 @@ class LatexAnnotatedTextBuilder(
       var matchingCommandSignature: LatexCommandSignature? = null
 
       for (commandSignature: LatexCommandSignature in possibleCommandSignatures) {
-        val curMatch: String = commandSignature.matchFromPosition(this.code, this.pos)
+        val curMatch: String =
+          commandSignature.matchFromPosition(
+            this.code,
+            this.pos,
+            skipComments = (commandSignature.action == LatexCommandSignature.Action.Inline),
+          )
 
         if (curMatch.isNotEmpty() && (curMatch.length >= match.length)) {
           match = curMatch
@@ -486,6 +528,10 @@ class LatexAnnotatedTextBuilder(
         }
       }
 
+      // Only commands that reach this generic dispatch honor Action.Inline.
+      // Commands handled specially earlier in processBackslash() (sectioning
+      // commands, \verb, accents, environments, ...) keep their existing
+      // behavior and cannot be overridden by an inline configuration.
       if (
         (matchingCommandSignature != null) &&
         (matchingCommandSignature.action != LatexCommandSignature.Action.Default)
@@ -497,6 +543,13 @@ class LatexAnnotatedTextBuilder(
 
           LatexCommandSignature.Action.Dummy -> {
             addMarkup(match, generateDummy(matchingCommandSignature.dummyGenerator))
+          }
+
+          LatexCommandSignature.Action.Inline -> {
+            processInlineCommand(matchingCommandSignature, match)
+          }
+
+          LatexCommandSignature.Action.Default -> {
           }
         }
       } else {
@@ -545,6 +598,59 @@ class LatexAnnotatedTextBuilder(
         addMarkup(command)
       }
     }
+  }
+
+  // Processes a closing delimiter of an inline command whose argument is being
+  // read as ordinary text. The command prefix and opening delimiter were emitted
+  // as markup when the command was matched, and the closing delimiter is emitted
+  // as markup here, so the argument's contents keep their ordinary parsing and
+  // their source positions. Nested inline commands push their closer positions
+  // here; positions skipped by another parser construct are discarded before
+  // matching, so a stale closer cannot corrupt later content.
+  private fun tryProcessInlineArgumentCloser(): Boolean {
+    while (
+      this.inlineArgumentCloserPositions.isNotEmpty() &&
+      (this.inlineArgumentCloserPositions.last() < this.pos)
+    ) {
+      this.inlineArgumentCloserPositions.removeLast()
+      if (this.inlineArgumentDepth > 0) this.inlineArgumentDepth--
+    }
+
+    if (
+      this.inlineArgumentCloserPositions.isEmpty() ||
+      (this.inlineArgumentCloserPositions.last() != this.pos)
+    ) {
+      return false
+    }
+
+    this.inlineArgumentCloserPositions.removeLast()
+    addMarkup(this.curString)
+    if (this.inlineArgumentDepth > 0) this.inlineArgumentDepth--
+    return true
+  }
+
+  // The closing delimiter position comes from the existing argument matcher,
+  // which already skips backslash-escaped characters and, for inline commands,
+  // comments. Escaped delimiters are therefore not mistaken for the closer and
+  // are left to the normal parser's existing handling.
+  private fun processInlineCommand(
+    commandSignature: LatexCommandSignature,
+    match: String,
+  ) {
+    val arguments: List<Pair<Int, Int>>? =
+      commandSignature.matchArgumentsFromPosition(this.code, this.pos, skipComments = true)
+
+    if ((arguments == null) || (arguments.size != 1)) {
+      addMarkup(match)
+      return
+    }
+
+    val argument: Pair<Int, Int> = arguments[0]
+    val openingEndPos: Int = argument.first + 1
+
+    this.inlineArgumentDepth++
+    addMarkup(this.code.substring(this.pos, openingEndPos))
+    this.inlineArgumentCloserPositions.addLast(argument.second - 1)
   }
 
   private fun processOpeningBrace() {

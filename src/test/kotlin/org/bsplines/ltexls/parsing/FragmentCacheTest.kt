@@ -155,6 +155,23 @@ class FragmentCacheTest {
   }
 
   @Test
+  fun testKeyReflectsLatexCommands() {
+    val inlineSettings =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "inline")))
+    val ignoreSettings =
+      Settings(_latexCommands = mapOf(Pair("\\editorial[]", "ignore")))
+    val inlineFragment =
+      CodeFragment("latex", "\\editorial[c]lassification", 0, inlineSettings)
+    val ignoreFragment =
+      CodeFragment("latex", "\\editorial[c]lassification", 0, ignoreSettings)
+
+    assertNotEquals(
+      FragmentCache.makeKey("uri", inlineFragment),
+      FragmentCache.makeKey("uri", ignoreFragment),
+    )
+  }
+
+  @Test
   fun testKeyOfCopiedSettingsReflectsChangedDictionary() {
     // The settings part of the key is kept per Settings instance; a copy must not
     // take it over from the original.

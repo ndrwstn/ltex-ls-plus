@@ -24,6 +24,12 @@ class AnnotatedTextFragment(
   // rather than a set of offsets: it survives the paragraph slicing and merging
   // that would invalidate stored positions.
   val additionalDictionary: Set<String> = emptySet(),
+  // Source ranges, relative to codeFragment.code, of markup that must not be
+  // replaced automatically: the delimiters of an inline command and markup
+  // inside its argument. A range is a pair of a start offset (inclusive) and an
+  // end offset (exclusive). CodeActionProvider uses these so that replacing a
+  // word does not delete the delimiters or nested markup.
+  val inlineMarkupRanges: List<Pair<Int, Int>> = emptyList(),
 ) {
   private var plainText: String? = null
 
@@ -40,6 +46,14 @@ class AnnotatedTextFragment(
 
   fun isAdditionalDictionaryEntry(word: String): Boolean =
     this.additionalDictionary.isNotEmpty() && this.additionalEntryMatcher.isEntry(word)
+
+  // True if [fromPos, toPos), relative to this fragment's source, overlaps the
+  // delimiter markup of an inline command or markup inside its argument.
+  // Replacing such a range would delete or corrupt the command.
+  fun intersectsInlineMarkup(
+    fromPos: Int,
+    toPos: Int,
+  ): Boolean = this.inlineMarkupRanges.any { (start, end) -> (start < toPos) && (fromPos < end) }
 
   // Returns the plain text between two source positions, such as the word a
   // match covers. The positions are relative to this fragment's annotated text.

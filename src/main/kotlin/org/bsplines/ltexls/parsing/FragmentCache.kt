@@ -53,6 +53,8 @@ class CachedFragment(
   // The language actually used to check this fragment. For ltex.language="auto"
   // this is the detected language; restoring it on a hit lets us skip detection.
   val detectedLanguageShortCode: String,
+  // Protected inline markup ranges of the fragment; see AnnotatedTextFragment.
+  val inlineMarkupRanges: List<Pair<Int, Int>> = emptyList(),
 ) {
   @Volatile
   var lastAccessMillis: Long = 0

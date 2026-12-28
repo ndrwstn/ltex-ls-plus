@@ -94,23 +94,7 @@ class CodeActionProvider(
     for (match: LanguageToolRuleMatch in checkingResult.first) {
       if (!match.isIntersectingWithRange(params.range, document)) continue
 
-      for (newWord: String in match.suggestedReplacements) {
-        if (
-          (!acceptSuggestionsMatchesMap.containsKey(newWord)) &&
-          (acceptSuggestionsMatchesMap.size >= MAX_NUMBER_OF_ACCEPT_SUGGESTIONS_CODE_ACTIONS)
-        ) {
-          continue
-        }
-
-        val acceptSuggestionsMatches: ArrayList<LanguageToolRuleMatch> =
-          acceptSuggestionsMatchesMap[newWord] ?: run {
-            val acceptSuggestionsMatches = ArrayList<LanguageToolRuleMatch>()
-            acceptSuggestionsMatchesMap[newWord] = acceptSuggestionsMatches
-            acceptSuggestionsMatches
-          }
-
-        acceptSuggestionsMatches.add(match)
-      }
+      addAcceptSuggestionsMatches(match, acceptSuggestionsMatchesMap, annotatedTextFragments)
 
       if (match.isUnknownWordRule()) addToDictionaryMatches.add(match)
       if (match.sentence != null) hideFalsePositivesMatches.add(match)
@@ -161,6 +145,63 @@ class CodeActionProvider(
     }
 
     return result
+  }
+
+  private fun addAcceptSuggestionsMatches(
+    match: LanguageToolRuleMatch,
+    acceptSuggestionsMatchesMap: LinkedHashMap<String, ArrayList<LanguageToolRuleMatch>>,
+    annotatedTextFragments: List<AnnotatedTextFragment>,
+  ) {
+    // Replacing a match that spans the delimiters of an inline command would
+    // delete or duplicate part of the command. Keep the diagnostic, but do not
+    // offer a replacement that cannot preserve the markup. Withholding every
+    // such replacement is deliberately conservative for this first
+    // implementation, even where the markup might be reconstructible.
+    if (!isMatchSafeForSuggestion(match, annotatedTextFragments)) return
+
+    for (newWord: String in match.suggestedReplacements) {
+      if (
+        (!acceptSuggestionsMatchesMap.containsKey(newWord)) &&
+        (acceptSuggestionsMatchesMap.size >= MAX_NUMBER_OF_ACCEPT_SUGGESTIONS_CODE_ACTIONS)
+      ) {
+        continue
+      }
+
+      val acceptSuggestionsMatches: ArrayList<LanguageToolRuleMatch> =
+        acceptSuggestionsMatchesMap[newWord] ?: run {
+          val acceptSuggestionsMatches = ArrayList<LanguageToolRuleMatch>()
+          acceptSuggestionsMatchesMap[newWord] = acceptSuggestionsMatches
+          acceptSuggestionsMatches
+        }
+
+      acceptSuggestionsMatches.add(match)
+    }
+  }
+
+  private fun isMatchSafeForSuggestion(
+    match: LanguageToolRuleMatch,
+    annotatedTextFragments: List<AnnotatedTextFragment>,
+  ): Boolean {
+    // A diagnostic can span fragments, for example when paragraphs were merged
+    // into one LanguageTool request and the matches were then split back. Check
+    // every fragment that the replacement range intersects, not only a single
+    // fragment that contains the whole match.
+    for (annotatedTextFragment: AnnotatedTextFragment in annotatedTextFragments) {
+      val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
+      val fragmentStartPos: Int = codeFragment.fromPos
+      val fragmentEndPos: Int = fragmentStartPos + codeFragment.code.length
+      if ((match.fromPos >= fragmentEndPos) || (match.toPos <= fragmentStartPos)) continue
+
+      val relativeFromPos: Int = maxOf(match.fromPos, fragmentStartPos) - fragmentStartPos
+      val relativeToPos: Int = minOf(match.toPos, fragmentEndPos) - fragmentStartPos
+      if (annotatedTextFragment.intersectsInlineMarkup(relativeFromPos, relativeToPos)) {
+        return false
+      }
+    }
+
+    // Preserve the previous behavior when no fragment overlaps the match; only
+    // fragments carrying protected inline ranges can be judged unsafe here.
+    return true
   }
 
   private fun getAcceptSuggestionsCodeAction(

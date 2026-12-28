@@ -42,7 +42,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.logging.Level
 
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 class DocumentChecker(
   val settingsManager: SettingsManager,
   // Reuses per-fragment results across edits via the fragment cache. The
@@ -163,6 +163,7 @@ class DocumentChecker(
       codeFragment,
       document,
       builder.additionalDictionary,
+      builder.inlineMarkupRanges,
     )
   }
 
@@ -551,7 +552,13 @@ class DocumentChecker(
       val cached: List<CachedFragment?> =
         paragraphs.map {
           if (cacheEnabled) {
-            this.fragmentCache.get(getCacheKey(document.uri, it.codeFragment, lookupBackend))
+            val cachedParagraph: CachedFragment? =
+              this.fragmentCache.get(getCacheKey(document.uri, it.codeFragment, lookupBackend))
+            if ((cachedParagraph != null) && isCacheEntryApplicable(it, cachedParagraph)) {
+              cachedParagraph
+            } else {
+              null
+            }
           } else {
             null
           }
@@ -589,6 +596,46 @@ class DocumentChecker(
     return Pair(matches, annotatedTextFragments)
   }
 
+  // A cached paragraph is reusable only if its source and settings still produce
+  // the same parsed representation and the same protected inline markup ranges.
+  // An inline command can extend across paragraph boundaries: changing the
+  // opening command in an earlier paragraph can change how this paragraph is
+  // parsed even though this paragraph's own source is unchanged. Paragraphs
+  // without protected inline ranges keep the previous cache behavior, so an
+  // unrelated renumbering such as changing citation dummies in an earlier
+  // paragraph does not invalidate an ordinary following paragraph.
+  private fun isCacheEntryApplicable(
+    paragraph: AnnotatedTextFragment,
+    cached: CachedFragment,
+  ): Boolean {
+    val hasProtectedInlineMarkup: Boolean =
+      paragraph.inlineMarkupRanges.isNotEmpty() || cached.inlineMarkupRanges.isNotEmpty()
+    if (!hasProtectedInlineMarkup) return true
+
+    return (paragraph.inlineMarkupRanges == cached.inlineMarkupRanges) &&
+      annotatedTextsHaveSameParts(paragraph.annotatedText, cached.annotatedText)
+  }
+
+  private fun annotatedTextsHaveSameParts(
+    first: AnnotatedText,
+    second: AnnotatedText,
+  ): Boolean {
+    val firstParts: List<TextPart> = first.parts
+    val secondParts: List<TextPart> = second.parts
+    if (firstParts.size != secondParts.size) return false
+
+    for (i in firstParts.indices) {
+      if (
+        (firstParts[i].type != secondParts[i].type) ||
+        (firstParts[i].part != secondParts[i].part)
+      ) {
+        return false
+      }
+    }
+
+    return true
+  }
+
   // Emits an unchanged paragraph from the cache: restores the language it was
   // checked under (matters for "auto"; the cached matches already carry the
   // correct per-match languageShortCode) and reprojects its matches to absolute
@@ -602,7 +649,14 @@ class DocumentChecker(
   ) {
     val codeFragment: CodeFragment = paragraph.codeFragment
     codeFragment.languageShortCode = cached.detectedLanguageShortCode
-    annotatedTextFragments.add(AnnotatedTextFragment(cached.annotatedText, codeFragment, document))
+    annotatedTextFragments.add(
+      AnnotatedTextFragment(
+        cached.annotatedText,
+        codeFragment,
+        document,
+        inlineMarkupRanges = cached.inlineMarkupRanges,
+      ),
+    )
     matches.addAll(shiftMatchesToAbsolute(cached.relativeMatches, codeFragment, null))
   }
 
@@ -704,11 +758,20 @@ class DocumentChecker(
       )
     val mergedAnnotatedText: AnnotatedText =
       AnnotatedTextSlicer.mergeAnnotatedTexts(run.map { it.annotatedText })
+    val mergedInlineMarkupRanges = ArrayList<Pair<Int, Int>>()
+    var sourceOffset = 0
+    for (paragraph: AnnotatedTextFragment in run) {
+      for ((start: Int, end: Int) in paragraph.inlineMarkupRanges) {
+        mergedInlineMarkupRanges.add(Pair(start + sourceOffset, end + sourceOffset))
+      }
+      sourceOffset += sourceLength(paragraph.annotatedText)
+    }
     return AnnotatedTextFragment(
       mergedAnnotatedText,
       mergedCodeFragment,
       document,
       run.flatMapTo(mutableSetOf()) { it.additionalDictionary },
+      mergedInlineMarkupRanges,
     )
   }
 
@@ -729,6 +792,7 @@ class DocumentChecker(
         paragraph.annotatedText,
         relativeMatches,
         paragraph.codeFragment.languageShortCode,
+        paragraph.inlineMarkupRanges,
       ),
     )
   }
@@ -799,11 +863,23 @@ class DocumentChecker(
           region.settings,
           region.languageShortCode,
         )
+      val sliceEndPos: Int = slice.sourceFromPos + paragraphSourceLength
+      val paragraphInlineMarkupRanges = ArrayList<Pair<Int, Int>>()
+      for ((start: Int, end: Int) in regionFragment.inlineMarkupRanges) {
+        val clippedStart: Int = maxOf(start, slice.sourceFromPos)
+        val clippedEnd: Int = minOf(end, sliceEndPos)
+        if (clippedEnd > clippedStart) {
+          paragraphInlineMarkupRanges.add(
+            Pair(clippedStart - slice.sourceFromPos, clippedEnd - slice.sourceFromPos),
+          )
+        }
+      }
       AnnotatedTextFragment(
         slice.annotatedText,
         paragraphCodeFragment,
         document,
         regionFragment.additionalDictionary,
+        paragraphInlineMarkupRanges,
       )
     }
   }
