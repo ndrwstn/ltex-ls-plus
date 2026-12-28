@@ -109,6 +109,9 @@ open class LatexCommandSignature(
     Default,
     Ignore,
     Dummy,
+
+    // Preserves the contents of one argument as ordinary text and its
+    // delimiters as markup; see LatexAnnotatedTextBuilder.
     Inline,
   }
 

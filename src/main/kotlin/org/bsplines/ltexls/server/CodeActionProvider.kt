@@ -154,7 +154,9 @@ class CodeActionProvider(
   ) {
     // Replacing a match that spans the delimiters of an inline command would
     // delete or duplicate part of the command. Keep the diagnostic, but do not
-    // offer a replacement that cannot preserve the markup.
+    // offer a replacement that cannot preserve the markup. Withholding every
+    // such replacement is deliberately conservative for this first
+    // implementation, even where the markup might be reconstructible.
     if (!isMatchSafeForSuggestion(match, annotatedTextFragments)) return
 
     for (newWord: String in match.suggestedReplacements) {
@@ -182,6 +184,8 @@ class CodeActionProvider(
   ): Boolean {
     val fragmentIndex: Int =
       findAnnotatedTextFragmentWithMatch(annotatedTextFragments, match)
+    // Preserve the previous behavior when no fragment contains the match; only
+    // fragments carrying inline ranges can be judged unsafe here.
     if (fragmentIndex == -1) return true
 
     val annotatedTextFragment: AnnotatedTextFragment = annotatedTextFragments[fragmentIndex]

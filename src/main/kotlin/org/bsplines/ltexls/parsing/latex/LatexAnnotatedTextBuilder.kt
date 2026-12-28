@@ -61,7 +61,8 @@ class LatexAnnotatedTextBuilder(
 
       // Inline preserves the contents of one argument. A signature with no
       // argument or several arguments is ignored rather than guessed at, so the
-      // command keeps its ordinary behavior.
+      // command keeps its ordinary behavior. No warning is logged, matching the
+      // handling of unknown action strings above.
       if (
         (action != LatexCommandSignature.Action.Inline) ||
         (commandSignature.argumentTypes.size == 1)
@@ -509,6 +510,10 @@ class LatexAnnotatedTextBuilder(
         }
       }
 
+      // Only commands that reach this generic dispatch honor Action.Inline.
+      // Commands handled specially earlier in processBackslash() (sectioning
+      // commands, \verb, accents, environments, ...) keep their existing
+      // behavior and cannot be overridden by an inline configuration.
       if (
         (matchingCommandSignature != null) &&
         (matchingCommandSignature.action != LatexCommandSignature.Action.Default)
@@ -581,7 +586,9 @@ class LatexAnnotatedTextBuilder(
   // read as ordinary text. The command prefix and opening delimiter were emitted
   // as markup when the command was matched, and the closing delimiter is emitted
   // as markup here, so the argument's contents keep their ordinary parsing and
-  // their source positions.
+  // their source positions. Nested inline commands push their closer positions
+  // here; positions skipped by another parser construct are discarded before
+  // matching, so a stale closer cannot corrupt later content.
   private fun tryProcessInlineArgumentCloser(): Boolean {
     while (
       this.inlineArgumentCloserPositions.isNotEmpty() &&
@@ -603,6 +610,10 @@ class LatexAnnotatedTextBuilder(
     return true
   }
 
+  // The closing delimiter position comes from the existing argument matcher,
+  // which already skips backslash-escaped characters. Escaped delimiters are
+  // therefore not mistaken for the closer and are left to the normal parser's
+  // existing handling.
   private fun processInlineCommand(
     commandSignature: LatexCommandSignature,
     match: String,
