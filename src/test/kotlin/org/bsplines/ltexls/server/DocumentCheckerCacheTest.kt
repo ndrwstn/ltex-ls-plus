@@ -17,6 +17,7 @@ import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.languagetool.markup.TextPart
 import java.util.logging.Level
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,6 +45,40 @@ class DocumentCheckerCacheTest {
       )
     }
     assertEquals(first.first.size, second.first.size)
+  }
+
+  @Test
+  fun testInlineCommandAcrossParagraphBoundaryInvalidatesCache() {
+    val settings =
+      Settings(
+        _latexCommands = mapOf(Pair("\\editorial[]", "inline")),
+        _logLevel = Level.FINEST,
+      )
+    val checker = DocumentChecker(SettingsManager(settings), FragmentCache())
+    val uri = "untitled:inline-boundary.tex"
+    val oldCode = "First \\editorial[c\n\nlassification]\n"
+    val oldDocument = createDocument(uri, "latex", oldCode)
+    val first = checker.check(oldDocument)
+    val oldParagraph: AnnotatedTextFragment =
+      first.second.first { it.codeFragment.code.contains("lassification]") }
+    assertTrue(oldParagraph.inlineMarkupRanges.isNotEmpty())
+    assertTrue(
+      oldParagraph.annotatedText.parts.any {
+        (it.type == TextPart.Type.MARKUP) && (it.part == "]")
+      },
+    )
+
+    val newCode = "First \\something[c\n\nlassification]\n"
+    val newDocument = createDocument(uri, "latex", newCode)
+    val second = checker.check(newDocument)
+    val newParagraph: AnnotatedTextFragment =
+      second.second.first { it.codeFragment.code.contains("lassification]") }
+    assertTrue(newParagraph.inlineMarkupRanges.isEmpty())
+    assertTrue(
+      newParagraph.annotatedText.parts.none {
+        (it.type == TextPart.Type.MARKUP) && (it.part == "]")
+      },
+    )
   }
 
   @Test

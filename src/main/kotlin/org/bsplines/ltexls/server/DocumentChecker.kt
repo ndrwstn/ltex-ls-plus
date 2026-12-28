@@ -552,7 +552,13 @@ class DocumentChecker(
       val cached: List<CachedFragment?> =
         paragraphs.map {
           if (cacheEnabled) {
-            this.fragmentCache.get(getCacheKey(document.uri, it.codeFragment, lookupBackend))
+            val cachedParagraph: CachedFragment? =
+              this.fragmentCache.get(getCacheKey(document.uri, it.codeFragment, lookupBackend))
+            if ((cachedParagraph != null) && isCacheEntryApplicable(it, cachedParagraph)) {
+              cachedParagraph
+            } else {
+              null
+            }
           } else {
             null
           }
@@ -588,6 +594,38 @@ class DocumentChecker(
 
     logFragmentCacheStats(document.uri, stats)
     return Pair(matches, annotatedTextFragments)
+  }
+
+  // A cached paragraph is reusable only if its source and settings still produce
+  // the same parsed representation and the same protected inline markup ranges.
+  // An inline command can extend across paragraph boundaries: changing the
+  // opening command in an earlier paragraph can change how this paragraph is
+  // parsed even though this paragraph's own source is unchanged.
+  private fun isCacheEntryApplicable(
+    paragraph: AnnotatedTextFragment,
+    cached: CachedFragment,
+  ): Boolean =
+    (paragraph.inlineMarkupRanges == cached.inlineMarkupRanges) &&
+      annotatedTextsHaveSameParts(paragraph.annotatedText, cached.annotatedText)
+
+  private fun annotatedTextsHaveSameParts(
+    first: AnnotatedText,
+    second: AnnotatedText,
+  ): Boolean {
+    val firstParts: List<TextPart> = first.parts
+    val secondParts: List<TextPart> = second.parts
+    if (firstParts.size != secondParts.size) return false
+
+    for (i in firstParts.indices) {
+      if (
+        (firstParts[i].type != secondParts[i].type) ||
+        (firstParts[i].part != secondParts[i].part)
+      ) {
+        return false
+      }
+    }
+
+    return true
   }
 
   // Emits an unchanged paragraph from the cache: restores the language it was
