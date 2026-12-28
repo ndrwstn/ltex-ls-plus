@@ -600,13 +600,21 @@ class DocumentChecker(
   // the same parsed representation and the same protected inline markup ranges.
   // An inline command can extend across paragraph boundaries: changing the
   // opening command in an earlier paragraph can change how this paragraph is
-  // parsed even though this paragraph's own source is unchanged.
+  // parsed even though this paragraph's own source is unchanged. Paragraphs
+  // without protected inline ranges keep the previous cache behavior, so an
+  // unrelated renumbering such as changing citation dummies in an earlier
+  // paragraph does not invalidate an ordinary following paragraph.
   private fun isCacheEntryApplicable(
     paragraph: AnnotatedTextFragment,
     cached: CachedFragment,
-  ): Boolean =
-    (paragraph.inlineMarkupRanges == cached.inlineMarkupRanges) &&
+  ): Boolean {
+    val hasProtectedInlineMarkup: Boolean =
+      paragraph.inlineMarkupRanges.isNotEmpty() || cached.inlineMarkupRanges.isNotEmpty()
+    if (!hasProtectedInlineMarkup) return true
+
+    return (paragraph.inlineMarkupRanges == cached.inlineMarkupRanges) &&
       annotatedTextsHaveSameParts(paragraph.annotatedText, cached.annotatedText)
+  }
 
   private fun annotatedTextsHaveSameParts(
     first: AnnotatedText,

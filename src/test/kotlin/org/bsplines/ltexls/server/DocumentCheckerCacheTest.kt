@@ -82,6 +82,37 @@ class DocumentCheckerCacheTest {
   }
 
   @Test
+  fun testCitationInsertionDoesNotInvalidateOrdinaryParagraphCache() {
+    val checker = sharedChecker()
+    val uri = "untitled:citation-cache.tex"
+    val oldCode =
+      "First \\cite{case1}.\n\n" +
+        "Second \\cite{case2}.\n"
+    val first = checker.check(createDocument(uri, "latex", oldCode))
+    assertEquals(2, first.second.size)
+    val firstSecondParagraph: AnnotatedTextFragment =
+      first.second.first { it.codeFragment.code.contains("Second") }
+    assertEquals("Second Dummy1. ", firstSecondParagraph.annotatedText.plainText)
+
+    val newCode =
+      "First \\cite{case0} \\cite{case1}.\n\n" +
+        "Second \\cite{case2}.\n"
+    val second = checker.check(createDocument(uri, "latex", newCode))
+    val secondSecondParagraph: AnnotatedTextFragment =
+      second.second.first { it.codeFragment.code.contains("Second") }
+
+    assertEquals(
+      firstSecondParagraph.codeFragment.code,
+      secondSecondParagraph.codeFragment.code,
+    )
+    assertSame(
+      firstSecondParagraph.annotatedText,
+      secondSecondParagraph.annotatedText,
+      "An unchanged ordinary paragraph should still be served from the cache",
+    )
+  }
+
+  @Test
   fun testInlineMarkupRangesSurviveCache() {
     val settings =
       Settings(
