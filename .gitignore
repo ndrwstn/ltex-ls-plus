@@ -1,7 +1,14 @@
 *.pyc
+__pycache__/
+
+/.direnv/
+/result
+/result-*
 
 /.classpath
 /.project
+/.idea/
+*.iml
 
 /.gradle/
 /.settings/
@@ -13,3 +20,5 @@
 /src/main/resources/completionList.*.txt
 
 ktlint.jar
+
+.DS_Store
