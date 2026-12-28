@@ -46,6 +46,49 @@ class DocumentCheckerCacheTest {
     assertEquals(first.first.size, second.first.size)
   }
 
+  @Test
+  fun testInlineMarkupRangesSurviveCache() {
+    val settings =
+      Settings(
+        _latexCommands = mapOf(Pair("\\editorial[]", "inline")),
+        _logLevel = Level.FINEST,
+      )
+    val checker = DocumentChecker(SettingsManager(settings), FragmentCache())
+    val code =
+      "First \\editorial[c]lassifcation here.\n\n" +
+        "Second \\editorial[c]lassifcation there.\n"
+    val document = createDocument("untitled:inline.tex", "latex", code)
+
+    val first = checker.check(document)
+    val second = checker.check(document)
+
+    val unknownWords: List<LanguageToolRuleMatch> =
+      first.first.filter { it.isUnknownWordRule() }
+    assertEquals(2, unknownWords.size)
+    val expectedStarts: List<Int> =
+      listOf(code.indexOf("c]lassifcation"), code.lastIndexOf("c]lassifcation")).sorted()
+    assertEquals(expectedStarts, unknownWords.map { it.fromPos }.sorted())
+
+    assertTrue(first.second.all { it.inlineMarkupRanges.isNotEmpty() })
+    for (fragment in first.second) {
+      val cachedFragment: AnnotatedTextFragment =
+        second.second.first { it.codeFragment.code == fragment.codeFragment.code }
+      assertEquals(fragment.inlineMarkupRanges, cachedFragment.inlineMarkupRanges)
+    }
+
+    for (match in unknownWords) {
+      val fragment: AnnotatedTextFragment =
+        second.second.first { it.codeFragment.contains(match) }
+      val relativeStart: Int = match.fromPos - fragment.codeFragment.fromPos
+      assertTrue(
+        fragment.intersectsInlineMarkup(
+          relativeStart,
+          match.toPos - fragment.codeFragment.fromPos,
+        ),
+      )
+    }
+  }
+
   // paragraphCacheEnabled = false disables only result reuse: nothing is stored
   // (cache stays empty) and a re-check rebuilds every fragment from scratch (no
   // === reuse). Slicing and maxRequestSize batching still run. A multi-paragraph

@@ -71,6 +71,47 @@ class LanguageToolHttpInterfaceTest {
   }
 
   @Test
+  fun testInlineLatexCommandOverHttp() {
+    val settings: Settings =
+      this.defaultSettings.copy(
+        _latexCommands = mapOf(Pair("\\editorial[]", "inline")),
+      )
+    val settingsManager = SettingsManager(settings)
+    val documentChecker = DocumentChecker(settingsManager)
+
+    val validCode = "The \\editorial[c]lassification was correct.\n"
+    val validDocument: LtexTextDocumentItem =
+      DocumentCheckerTest.createDocument("latex", validCode)
+    val validResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      documentChecker.check(validDocument)
+    assertFalse(
+      validResult.first.any { it.isUnknownWordRule() },
+      "The reconstructed word should be checked as one valid word; got: " +
+        validResult.first.mapNotNull { it.ruleId },
+    )
+
+    val invalidCode = "The \\editorial[c]lassifcation was incorrect.\n"
+    val invalidDocument: LtexTextDocumentItem =
+      DocumentCheckerTest.createDocument("latex", invalidCode)
+    val invalidResult: Pair<List<LanguageToolRuleMatch>, List<AnnotatedTextFragment>> =
+      documentChecker.check(invalidDocument)
+    val unknownWordMatches: List<LanguageToolRuleMatch> =
+      invalidResult.first.filter { it.isUnknownWordRule() }
+    assertEquals(1, unknownWordMatches.size)
+    val fromPos: Int = invalidCode.indexOf("c]lassifcation")
+    val toPos: Int = fromPos + "c]lassifcation".length
+    assertEquals(fromPos, unknownWordMatches[0].fromPos)
+    assertEquals(toPos, unknownWordMatches[0].toPos)
+    assertEquals(
+      "classifcation",
+      invalidResult.second.first().getSubstringOfPlainText(
+        unknownWordMatches[0].fromPos,
+        unknownWordMatches[0].toPos,
+      ),
+    )
+  }
+
+  @Test
   fun testOtherMethods() {
     val settingsManager = SettingsManager(this.defaultSettings)
     val ltInterface: LanguageToolInterface? = settingsManager.languageToolInterface

@@ -31,6 +31,7 @@ class LatexAnnotatedTextBuilder(
   private var ignoreEnvironmentEndRegex: Regex? = null
   private var modeStack: ArrayDeque<Mode> = ArrayDeque(listOf(Mode.ParagraphText))
   private var curMode: Mode = Mode.ParagraphText
+  private val inlineArgumentCloserPositions: ArrayDeque<Int> = ArrayDeque()
 
   private val commandSignatures: MutableList<LatexCommandSignature> =
     ArrayList(LatexAnnotatedTextBuilderDefaults.DEFAULT_LATEX_COMMAND_SIGNATURES)
@@ -52,31 +53,21 @@ class LatexAnnotatedTextBuilder(
     )
 
     for ((key: String, actionString: String) in settings.latexCommands) {
-      var dummyGenerator: DummyGenerator = DummyGenerator.getInstance()
+      val actionAndGenerator: Pair<LatexCommandSignature.Action, DummyGenerator> =
+        parseLatexCommandAction(actionString) ?: continue
+      val action: LatexCommandSignature.Action = actionAndGenerator.first
+      val commandSignature: LatexCommandSignature =
+        LatexCommandSignature(key, action, actionAndGenerator.second)
 
-      val action: LatexCommandSignature.Action =
-        when (actionString) {
-          "default" -> {
-            LatexCommandSignature.Action.Default
-          }
-
-          "ignore" -> {
-            LatexCommandSignature.Action.Ignore
-          }
-
-          "dummy", "pluralDummy", "vowelDummy" -> {
-            val plural: Boolean = (actionString == "pluralDummy")
-            val vowel: Boolean = (actionString == "vowelDummy")
-            dummyGenerator = DummyGenerator.getInstance(plural = plural, vowel = vowel)
-            LatexCommandSignature.Action.Dummy
-          }
-
-          else -> {
-            continue
-          }
-        }
-
-      this.commandSignatures.add(LatexCommandSignature(key, action, dummyGenerator))
+      // Inline preserves the contents of one argument. A signature with no
+      // argument or several arguments is ignored rather than guessed at, so the
+      // command keeps its ordinary behavior.
+      if (
+        (action != LatexCommandSignature.Action.Inline) ||
+        (commandSignature.argumentTypes.size == 1)
+      ) {
+        this.commandSignatures.add(commandSignature)
+      }
     }
 
     this.commandSignatureMap = createCommandSignatureMap(this.commandSignatures)
@@ -101,6 +92,36 @@ class LatexAnnotatedTextBuilder(
 
     this.environmentSignatureMap = createCommandSignatureMap(this.environmentSignatures)
   }
+
+  private fun parseLatexCommandAction(
+    actionString: String,
+  ): Pair<LatexCommandSignature.Action, DummyGenerator>? =
+    when (actionString) {
+      "default" -> {
+        Pair(LatexCommandSignature.Action.Default, DummyGenerator.getInstance())
+      }
+
+      "ignore" -> {
+        Pair(LatexCommandSignature.Action.Ignore, DummyGenerator.getInstance())
+      }
+
+      "inline" -> {
+        Pair(LatexCommandSignature.Action.Inline, DummyGenerator.getInstance())
+      }
+
+      "dummy", "pluralDummy", "vowelDummy" -> {
+        val plural: Boolean = (actionString == "pluralDummy")
+        val vowel: Boolean = (actionString == "vowelDummy")
+        Pair(
+          LatexCommandSignature.Action.Dummy,
+          DummyGenerator.getInstance(plural = plural, vowel = vowel),
+        )
+      }
+
+      else -> {
+        null
+      }
+    }
 
   override fun addText(text: String?): LatexAnnotatedTextBuilder {
     super.addText(text)
@@ -142,7 +163,9 @@ class LatexAnnotatedTextBuilder(
     this.curMode = this.modeStack.last()
     this.isMathCharTrivial = false
 
-    if (isIgnoreEnvironmentMode(this.curMode)) {
+    if (tryProcessInlineArgumentCloser()) {
+      // The closing delimiter was emitted as markup.
+    } else if (isIgnoreEnvironmentMode(this.curMode)) {
       processIgnoredEnvironmentContents()
     } else if ((this.codeLanguageId == "rsweave") && isRsweaveMode(this.curMode)) {
       val rsweaveEnd: String = matchFromPositionAsString(RSWEAVE_END_REGEX)
@@ -498,6 +521,13 @@ class LatexAnnotatedTextBuilder(
           LatexCommandSignature.Action.Dummy -> {
             addMarkup(match, generateDummy(matchingCommandSignature.dummyGenerator))
           }
+
+          LatexCommandSignature.Action.Inline -> {
+            processInlineCommand(matchingCommandSignature, match)
+          }
+
+          LatexCommandSignature.Action.Default -> {
+          }
         }
       } else {
         if (isMathMode(curMode) && (this.mathVowelState == MathVowelState.Undecided)) {
@@ -545,6 +575,52 @@ class LatexAnnotatedTextBuilder(
         addMarkup(command)
       }
     }
+  }
+
+  // Processes a closing delimiter of an inline command whose argument is being
+  // read as ordinary text. The command prefix and opening delimiter were emitted
+  // as markup when the command was matched, and the closing delimiter is emitted
+  // as markup here, so the argument's contents keep their ordinary parsing and
+  // their source positions.
+  private fun tryProcessInlineArgumentCloser(): Boolean {
+    while (
+      this.inlineArgumentCloserPositions.isNotEmpty() &&
+      (this.inlineArgumentCloserPositions.last() < this.pos)
+    ) {
+      this.inlineArgumentCloserPositions.removeLast()
+    }
+
+    if (
+      this.inlineArgumentCloserPositions.isEmpty() ||
+      (this.inlineArgumentCloserPositions.last() != this.pos)
+    ) {
+      return false
+    }
+
+    this.inlineArgumentCloserPositions.removeLast()
+    recordInlineMarkup(this.pos, this.pos + 1)
+    addMarkup(this.curString)
+    return true
+  }
+
+  private fun processInlineCommand(
+    commandSignature: LatexCommandSignature,
+    match: String,
+  ) {
+    val arguments: List<Pair<Int, Int>>? =
+      commandSignature.matchArgumentsFromPosition(this.code, this.pos)
+
+    if ((arguments == null) || (arguments.size != 1)) {
+      addMarkup(match)
+      return
+    }
+
+    val argument: Pair<Int, Int> = arguments[0]
+    val openingEndPos: Int = argument.first + 1
+
+    recordInlineMarkup(this.pos, openingEndPos)
+    addMarkup(this.code.substring(this.pos, openingEndPos))
+    this.inlineArgumentCloserPositions.addLast(argument.second - 1)
   }
 
   private fun processOpeningBrace() {

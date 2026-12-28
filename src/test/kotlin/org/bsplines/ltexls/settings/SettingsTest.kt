@@ -661,6 +661,28 @@ class SettingsTest {
   }
 
   @Test
+  fun testInlineLatexCommandSetting() {
+    val latexCommands = JsonObject()
+    latexCommands.addProperty("\\editorial[]", "inline")
+    val latex = JsonObject()
+    latex.add("commands", latexCommands)
+    val jsonSettings = JsonObject()
+    jsonSettings.add("latex", latex)
+
+    val settings = Settings.fromJson(jsonSettings, null)
+    assertEquals(mapOf(Pair("\\editorial[]", "inline")), settings.latexCommands)
+
+    // Magic-comment parsing of the same setting value.
+    val override = SettingsOverride(Settings())
+    SettingsParser.updateSettingsOverride(
+      "latex.commands.\\editorial[]",
+      "inline",
+      override,
+    )
+    assertEquals(mapOf(Pair("\\editorial[]", "inline")), override.toSettings().latexCommands)
+  }
+
+  @Test
   @Suppress("LongMethod")
   fun testFromJson() {
     val bibtexFields = JsonObject()

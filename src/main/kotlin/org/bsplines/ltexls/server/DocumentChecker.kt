@@ -42,7 +42,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.logging.Level
 
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 class DocumentChecker(
   val settingsManager: SettingsManager,
   // Reuses per-fragment results across edits via the fragment cache. The
@@ -163,6 +163,7 @@ class DocumentChecker(
       codeFragment,
       document,
       builder.additionalDictionary,
+      builder.inlineMarkupRanges,
     )
   }
 
@@ -602,7 +603,14 @@ class DocumentChecker(
   ) {
     val codeFragment: CodeFragment = paragraph.codeFragment
     codeFragment.languageShortCode = cached.detectedLanguageShortCode
-    annotatedTextFragments.add(AnnotatedTextFragment(cached.annotatedText, codeFragment, document))
+    annotatedTextFragments.add(
+      AnnotatedTextFragment(
+        cached.annotatedText,
+        codeFragment,
+        document,
+        inlineMarkupRanges = cached.inlineMarkupRanges,
+      ),
+    )
     matches.addAll(shiftMatchesToAbsolute(cached.relativeMatches, codeFragment, null))
   }
 
@@ -704,11 +712,20 @@ class DocumentChecker(
       )
     val mergedAnnotatedText: AnnotatedText =
       AnnotatedTextSlicer.mergeAnnotatedTexts(run.map { it.annotatedText })
+    val mergedInlineMarkupRanges = ArrayList<Pair<Int, Int>>()
+    var sourceOffset = 0
+    for (paragraph: AnnotatedTextFragment in run) {
+      for ((start: Int, end: Int) in paragraph.inlineMarkupRanges) {
+        mergedInlineMarkupRanges.add(Pair(start + sourceOffset, end + sourceOffset))
+      }
+      sourceOffset += sourceLength(paragraph.annotatedText)
+    }
     return AnnotatedTextFragment(
       mergedAnnotatedText,
       mergedCodeFragment,
       document,
       run.flatMapTo(mutableSetOf()) { it.additionalDictionary },
+      mergedInlineMarkupRanges,
     )
   }
 
@@ -729,6 +746,7 @@ class DocumentChecker(
         paragraph.annotatedText,
         relativeMatches,
         paragraph.codeFragment.languageShortCode,
+        paragraph.inlineMarkupRanges,
       ),
     )
   }
@@ -799,11 +817,23 @@ class DocumentChecker(
           region.settings,
           region.languageShortCode,
         )
+      val sliceEndPos: Int = slice.sourceFromPos + paragraphSourceLength
+      val paragraphInlineMarkupRanges = ArrayList<Pair<Int, Int>>()
+      for ((start: Int, end: Int) in regionFragment.inlineMarkupRanges) {
+        val clippedStart: Int = maxOf(start, slice.sourceFromPos)
+        val clippedEnd: Int = minOf(end, sliceEndPos)
+        if (clippedEnd > clippedStart) {
+          paragraphInlineMarkupRanges.add(
+            Pair(clippedStart - slice.sourceFromPos, clippedEnd - slice.sourceFromPos),
+          )
+        }
+      }
       AnnotatedTextFragment(
         slice.annotatedText,
         paragraphCodeFragment,
         document,
         regionFragment.additionalDictionary,
+        paragraphInlineMarkupRanges,
       )
     }
   }
