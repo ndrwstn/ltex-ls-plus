@@ -14,6 +14,9 @@
   </properties>
   <body>
     <release version="19.0.1" date="upcoming">
+      <action type="add">
+        Add the `inline` action for `ltex.latex.commands`, which checks the contents of one argument of a LaTeX command as ordinary text while keeping the command name, the argument delimiters and the argument's source positions as markup. For example, with `{"ltex.latex.commands": {"\\editorial[]": "inline"}}`, `\editorial[c]lassification` is checked as `classification`, and `\editorial[c]lassifcation` is reported at the complete word. It supports `[]`, `{}` and `()` arguments, preserves whitespace, case and adjacency to the surrounding prose, and processes nested markup such as `\editorial[\textbf{important}]` through the usual LaTeX parser. Only single-argument commands can use the action; a signature with no argument or several arguments is ignored. Quick fixes whose replacement would span the command's delimiters are not offered, so a correction cannot delete or duplicate markup. Commands that the LaTeX parser handles itself, such as sectioning commands and `\verb`, keep their existing behavior.
+      </action>
       <action type="fix" due-to="Randolf Scholz (@randolf-scholz)">
         Reduce the CPU usage of checks with a large `ltex.dictionary`. Every check sorted and hashed the whole dictionary once for each paragraph, and compared the text with the dictionary entries one by one. The dictionary is now hashed once per check in most cases, and entries are found by lookup. The diagnostics do not change.
       </action>
