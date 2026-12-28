@@ -24,10 +24,11 @@ class AnnotatedTextFragment(
   // rather than a set of offsets: it survives the paragraph slicing and merging
   // that would invalidate stored positions.
   val additionalDictionary: Set<String> = emptySet(),
-  // Source ranges, relative to codeFragment.code, of markup that the builder
-  // emitted as the delimiters of an inline command. A range is a pair of a start
-  // offset (inclusive) and an end offset (exclusive). CodeActionProvider uses
-  // these so that replacing a word does not delete the delimiters.
+  // Source ranges, relative to codeFragment.code, of markup that must not be
+  // replaced automatically: the delimiters of an inline command and markup
+  // inside its argument. A range is a pair of a start offset (inclusive) and an
+  // end offset (exclusive). CodeActionProvider uses these so that replacing a
+  // word does not delete the delimiters or nested markup.
   val inlineMarkupRanges: List<Pair<Int, Int>> = emptyList(),
 ) {
   private var plainText: String? = null
@@ -47,8 +48,8 @@ class AnnotatedTextFragment(
     this.additionalDictionary.isNotEmpty() && this.additionalEntryMatcher.isEntry(word)
 
   // True if [fromPos, toPos), relative to this fragment's source, overlaps the
-  // delimiter markup of an inline command. Replacing such a range would delete
-  // or corrupt the command.
+  // delimiter markup of an inline command or markup inside its argument.
+  // Replacing such a range would delete or corrupt the command.
   fun intersectsInlineMarkup(
     fromPos: Int,
     toPos: Int,

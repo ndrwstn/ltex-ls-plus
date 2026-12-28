@@ -182,19 +182,26 @@ class CodeActionProvider(
     match: LanguageToolRuleMatch,
     annotatedTextFragments: List<AnnotatedTextFragment>,
   ): Boolean {
-    val fragmentIndex: Int =
-      findAnnotatedTextFragmentWithMatch(annotatedTextFragments, match)
-    // Preserve the previous behavior when no fragment contains the match; only
-    // fragments carrying inline ranges can be judged unsafe here.
-    if (fragmentIndex == -1) return true
+    // A diagnostic can span fragments, for example when paragraphs were merged
+    // into one LanguageTool request and the matches were then split back. Check
+    // every fragment that the replacement range intersects, not only a single
+    // fragment that contains the whole match.
+    for (annotatedTextFragment: AnnotatedTextFragment in annotatedTextFragments) {
+      val codeFragment: CodeFragment = annotatedTextFragment.codeFragment
+      val fragmentStartPos: Int = codeFragment.fromPos
+      val fragmentEndPos: Int = fragmentStartPos + codeFragment.code.length
+      if ((match.fromPos >= fragmentEndPos) || (match.toPos <= fragmentStartPos)) continue
 
-    val annotatedTextFragment: AnnotatedTextFragment = annotatedTextFragments[fragmentIndex]
-    val offset: Int = annotatedTextFragment.codeFragment.fromPos
+      val relativeFromPos: Int = maxOf(match.fromPos, fragmentStartPos) - fragmentStartPos
+      val relativeToPos: Int = minOf(match.toPos, fragmentEndPos) - fragmentStartPos
+      if (annotatedTextFragment.intersectsInlineMarkup(relativeFromPos, relativeToPos)) {
+        return false
+      }
+    }
 
-    return !annotatedTextFragment.intersectsInlineMarkup(
-      match.fromPos - offset,
-      match.toPos - offset,
-    )
+    // Preserve the previous behavior when no fragment overlaps the match; only
+    // fragments carrying protected inline ranges can be judged unsafe here.
+    return true
   }
 
   private fun getAcceptSuggestionsCodeAction(

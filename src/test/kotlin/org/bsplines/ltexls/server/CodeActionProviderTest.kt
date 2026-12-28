@@ -136,6 +136,76 @@ class CodeActionProviderTest {
   }
 
   @Test
+  fun testCrossParagraphMatchCannotDestroyInlineMarkup() {
+    val paragraph1 = "First \\editorial[c]lassifcation"
+    val paragraph2 = "Second \\editorial[word] end."
+    val code = "$paragraph1\n\n$paragraph2"
+    val document = DocumentCheckerTest.createDocument("latex", code)
+    val paragraph2FromPos: Int = paragraph1.length + 2
+    val fragment1 = buildInlineFragment(paragraph1, "\\editorial[]", document, 0)
+    val fragment2 =
+      buildInlineFragment(paragraph2, "\\editorial[]", document, paragraph2FromPos)
+    val fromPos: Int = code.indexOf("c]lassifcation")
+    val toPos: Int = paragraph2FromPos + paragraph2.indexOf("word")
+    val match = createMatch(fragment1, fromPos, toPos, listOf("classification"))
+    val provider = CodeActionProvider(SettingsManager())
+
+    val result: List<Either<Command, CodeAction>> =
+      provider.generate(
+        createParams(document),
+        document,
+        Pair(listOf(match), listOf(fragment1, fragment2)),
+      )
+
+    assertTrue(acceptSuggestionActions(result).isEmpty())
+    assertTrue(result.mapNotNull { it.right }.all { it.edit == null })
+  }
+
+  @Test
+  fun testNestedMarkupInsideInlineArgumentIsProtected() {
+    val code = "The \\editorial[cl\\textbf{assifcation}] was wrong.\n"
+    val fragment = buildInlineFragment(code, "\\editorial[]")
+    val fromPos: Int = code.indexOf("cl\\textbf{assifcation}")
+    val toPos: Int = fromPos + "cl\\textbf{assifcation}".length
+    val match = createMatch(fragment, fromPos, toPos, listOf("classification"))
+    val provider = CodeActionProvider(SettingsManager())
+
+    val result: List<Either<Command, CodeAction>> =
+      provider.generate(
+        createParams(fragment.document),
+        fragment.document,
+        Pair(listOf(match), listOf(fragment)),
+      )
+
+    assertTrue(acceptSuggestionActions(result).isEmpty())
+    assertTrue(result.mapNotNull { it.right }.all { it.edit == null })
+  }
+
+  @Test
+  fun testSuggestionInsideNestedCommandKeepsMarkup() {
+    val code = "The \\editorial[\\textbf{classifcation}] was wrong.\n"
+    val fragment = buildInlineFragment(code, "\\editorial[]")
+    val fromPos: Int = code.indexOf("classifcation")
+    val toPos: Int = fromPos + "classifcation".length
+    val match = createMatch(fragment, fromPos, toPos, listOf("classification"))
+    val provider = CodeActionProvider(SettingsManager())
+
+    val result: List<Either<Command, CodeAction>> =
+      provider.generate(
+        createParams(fragment.document),
+        fragment.document,
+        Pair(listOf(match), listOf(fragment)),
+      )
+
+    val actions = acceptSuggestionActions(result)
+    assertEquals(1, actions.size)
+    assertEquals(
+      "The \\editorial[\\textbf{classification}] was wrong.\n",
+      applyEdits(fragment.document, code, actions[0]),
+    )
+  }
+
+  @Test
   fun testMultipleSuggestionActionKeepsOnlySafeMatches() {
     val code = "A \\editorial[classifcation] and B \\editorial[c]lassifcation.\n"
     val fragment = buildInlineFragment(code, "\\editorial[]")
@@ -213,13 +283,14 @@ class CodeActionProviderTest {
   private fun buildInlineFragment(
     code: String,
     inlineCommand: String,
+    document: LtexTextDocumentItem = DocumentCheckerTest.createDocument("latex", code),
+    fromPos: Int = 0,
   ): AnnotatedTextFragment {
     val settings = Settings(_latexCommands = mapOf(Pair(inlineCommand, "inline")))
-    val document = DocumentCheckerTest.createDocument("latex", code)
     val builder: CodeAnnotatedTextBuilder = CodeAnnotatedTextBuilder.create("latex")
     builder.setSettings(settings)
     val annotatedText = builder.addCode(code).build()
-    val codeFragment = CodeFragment("latex", code, 0, settings)
+    val codeFragment = CodeFragment("latex", code, fromPos, settings)
     return AnnotatedTextFragment(
       annotatedText,
       codeFragment,
