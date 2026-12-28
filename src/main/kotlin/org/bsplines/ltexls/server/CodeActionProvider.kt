@@ -94,23 +94,7 @@ class CodeActionProvider(
     for (match: LanguageToolRuleMatch in checkingResult.first) {
       if (!match.isIntersectingWithRange(params.range, document)) continue
 
-      for (newWord: String in match.suggestedReplacements) {
-        if (
-          (!acceptSuggestionsMatchesMap.containsKey(newWord)) &&
-          (acceptSuggestionsMatchesMap.size >= MAX_NUMBER_OF_ACCEPT_SUGGESTIONS_CODE_ACTIONS)
-        ) {
-          continue
-        }
-
-        val acceptSuggestionsMatches: ArrayList<LanguageToolRuleMatch> =
-          acceptSuggestionsMatchesMap[newWord] ?: run {
-            val acceptSuggestionsMatches = ArrayList<LanguageToolRuleMatch>()
-            acceptSuggestionsMatchesMap[newWord] = acceptSuggestionsMatches
-            acceptSuggestionsMatches
-          }
-
-        acceptSuggestionsMatches.add(match)
-      }
+      addAcceptSuggestionsMatches(match, acceptSuggestionsMatchesMap, annotatedTextFragments)
 
       if (match.isUnknownWordRule()) addToDictionaryMatches.add(match)
       if (match.sentence != null) hideFalsePositivesMatches.add(match)
@@ -161,6 +145,52 @@ class CodeActionProvider(
     }
 
     return result
+  }
+
+  private fun addAcceptSuggestionsMatches(
+    match: LanguageToolRuleMatch,
+    acceptSuggestionsMatchesMap: LinkedHashMap<String, ArrayList<LanguageToolRuleMatch>>,
+    annotatedTextFragments: List<AnnotatedTextFragment>,
+  ) {
+    // Replacing a match that spans the delimiters of an inline command would
+    // delete or duplicate part of the command. Keep the diagnostic, but do not
+    // offer a replacement that cannot preserve the markup.
+    if (!isMatchSafeForSuggestion(match, annotatedTextFragments)) return
+
+    for (newWord: String in match.suggestedReplacements) {
+      if (
+        (!acceptSuggestionsMatchesMap.containsKey(newWord)) &&
+        (acceptSuggestionsMatchesMap.size >= MAX_NUMBER_OF_ACCEPT_SUGGESTIONS_CODE_ACTIONS)
+      ) {
+        continue
+      }
+
+      val acceptSuggestionsMatches: ArrayList<LanguageToolRuleMatch> =
+        acceptSuggestionsMatchesMap[newWord] ?: run {
+          val acceptSuggestionsMatches = ArrayList<LanguageToolRuleMatch>()
+          acceptSuggestionsMatchesMap[newWord] = acceptSuggestionsMatches
+          acceptSuggestionsMatches
+        }
+
+      acceptSuggestionsMatches.add(match)
+    }
+  }
+
+  private fun isMatchSafeForSuggestion(
+    match: LanguageToolRuleMatch,
+    annotatedTextFragments: List<AnnotatedTextFragment>,
+  ): Boolean {
+    val fragmentIndex: Int =
+      findAnnotatedTextFragmentWithMatch(annotatedTextFragments, match)
+    if (fragmentIndex == -1) return true
+
+    val annotatedTextFragment: AnnotatedTextFragment = annotatedTextFragments[fragmentIndex]
+    val offset: Int = annotatedTextFragment.codeFragment.fromPos
+
+    return !annotatedTextFragment.intersectsInlineMarkup(
+      match.fromPos - offset,
+      match.toPos - offset,
+    )
   }
 
   private fun getAcceptSuggestionsCodeAction(
