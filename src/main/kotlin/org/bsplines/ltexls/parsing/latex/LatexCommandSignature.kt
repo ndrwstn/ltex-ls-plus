@@ -63,17 +63,19 @@ open class LatexCommandSignature(
   fun matchArgumentsFromPosition(
     code: String,
     fromPos: Int,
+    skipComments: Boolean = false,
   ): List<Pair<Int, Int>>? {
     val arguments = ArrayList<Pair<Int, Int>>()
-    val toPos: Int = matchFromPosition(code, fromPos, arguments)
+    val toPos: Int = matchFromPosition(code, fromPos, arguments, skipComments)
     return if (toPos > -1) arguments else null
   }
 
   fun matchFromPosition(
     code: String,
     fromPos: Int,
+    skipComments: Boolean = false,
   ): String {
-    val toPos: Int = matchFromPosition(code, fromPos, null)
+    val toPos: Int = matchFromPosition(code, fromPos, null, skipComments)
     return if (toPos > -1) code.substring(fromPos, toPos) else ""
   }
 
@@ -81,6 +83,7 @@ open class LatexCommandSignature(
     code: String,
     fromPos: Int,
     arguments: MutableList<Pair<Int, Int>>?,
+    skipComments: Boolean,
   ): Int {
     var pos: Int = fromPos
     var match: String = matchPatternFromPosition(code, pos, this.commandRegex)
@@ -90,7 +93,7 @@ open class LatexCommandSignature(
     for (argumentType in argumentTypes) {
       match = matchPatternFromPosition(code, pos, COMMENT_REGEX)
       pos += match.length
-      match = matchArgumentFromPosition(code, pos, argumentType)
+      match = matchArgumentFromPosition(code, pos, argumentType, skipComments)
       if (match.isEmpty()) return -1
       arguments?.add(Pair(pos, pos + match.length))
       pos += match.length
@@ -136,6 +139,7 @@ open class LatexCommandSignature(
       code: String,
       fromPos: Int,
       argumentType: ArgumentType,
+      skipComments: Boolean = false,
     ): String {
       if (fromPos >= code.length) return ""
       var pos: Int = fromPos
@@ -155,6 +159,18 @@ open class LatexCommandSignature(
         when (val curChar: Char = code[pos]) {
           '\\' -> {
             if (pos + 1 < code.length) pos++
+          }
+
+          '%' -> {
+            if (skipComments) {
+              while (
+                (pos < code.length) &&
+                (code[pos] != '\n') &&
+                (code[pos] != '\r')
+              ) {
+                pos++
+              }
+            }
           }
 
           '{' -> {

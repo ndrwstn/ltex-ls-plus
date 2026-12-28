@@ -693,6 +693,11 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
       "important",
       inlineEditorial,
     )
+    assertPlainText(
+      "\\editorial[cl\\textbf{assifcation}]",
+      "classifcation",
+      inlineEditorial,
+    )
     assertPlainText("\\editorial[a\\insert{b}c]", "abc", inlineNested)
     assertPlainText("\\insert{a\\editorial[b]c}", "abc", inlineNested)
 
@@ -728,6 +733,16 @@ class LatexAnnotatedTextBuilderTest : CodeAnnotatedTextBuilderTest("latex") {
     )
     assertPlainText("\\editorial[multi\nline]", "multi line", inlineEditorial)
     assertPlainText("\\editorial[a% comment\nb]", "ab", inlineEditorial)
+    assertPlainText(
+      "\\editorial[c% This comment contains a ]\n]lassification",
+      "classification",
+      inlineEditorial,
+    )
+    assertPlainText("\\editorial[a\\%b]", "a%b", inlineEditorial)
+    assertPlainText("\\editorial[c% comment ]", "[c", inlineEditorial)
+
+    val inlineBrace = Settings(_latexCommands = mapOf(Pair("\\insert{}", "inline")))
+    assertPlainText("\\insert{a% } comment\n}b", "ab", inlineBrace)
   }
 
   @Test

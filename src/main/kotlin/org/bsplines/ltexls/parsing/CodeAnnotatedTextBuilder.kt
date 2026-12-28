@@ -64,9 +64,10 @@ abstract class CodeAnnotatedTextBuilder(
   val additionalDictionary: Set<String>
     get() = this.additionalDictionaryEntries
 
-  // Source ranges, relative to the code passed to addCode(), of markup that a
-  // builder emitted as the delimiters of an inline command. CodeActionProvider
-  // consults these so that replacing a word does not delete the delimiters.
+  // Source ranges, relative to the code passed to addCode(), of markup that must
+  // not be replaced automatically: the delimiters of an inline command and
+  // markup inside its argument. CodeActionProvider consults these so that
+  // replacing a word does not delete the delimiters or nested markup.
   private val inlineMarkupRangeList = ArrayList<Pair<Int, Int>>()
 
   val inlineMarkupRanges: List<Pair<Int, Int>>

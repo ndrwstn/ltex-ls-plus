@@ -32,6 +32,7 @@ class LatexAnnotatedTextBuilder(
   private var modeStack: ArrayDeque<Mode> = ArrayDeque(listOf(Mode.ParagraphText))
   private var curMode: Mode = Mode.ParagraphText
   private val inlineArgumentCloserPositions: ArrayDeque<Int> = ArrayDeque()
+  private var inlineArgumentDepth = 0
 
   private val commandSignatures: MutableList<LatexCommandSignature> =
     ArrayList(LatexAnnotatedTextBuilderDefaults.DEFAULT_LATEX_COMMAND_SIGNATURES)
@@ -46,6 +47,8 @@ class LatexAnnotatedTextBuilder(
   override fun setSettings(settings: Settings) {
     super.setSettings(settings)
     this.language = settings.languageShortCode
+    this.inlineArgumentCloserPositions.clear()
+    this.inlineArgumentDepth = 0
 
     this.commandSignatures.clear()
     this.commandSignatures.addAll(
@@ -131,6 +134,7 @@ class LatexAnnotatedTextBuilder(
   }
 
   override fun addMarkup(markup: String?): LatexAnnotatedTextBuilder {
+    recordMarkupInsideInlineArgument(markup)
     super.addMarkup(markup)
 
     if (markup?.isNotEmpty() == true) {
@@ -149,6 +153,9 @@ class LatexAnnotatedTextBuilder(
     markup: String?,
     interpretAs: String?,
   ): LatexAnnotatedTextBuilder {
+    if (interpretAs?.isNotEmpty() == true) {
+      recordMarkupInsideInlineArgument(markup)
+    }
     super.addMarkup(markup, interpretAs)
 
     if (interpretAs?.isNotEmpty() == true) {
@@ -157,6 +164,12 @@ class LatexAnnotatedTextBuilder(
     }
 
     return this
+  }
+
+  private fun recordMarkupInsideInlineArgument(markup: String?) {
+    if ((this.inlineArgumentDepth > 0) && (markup?.isNotEmpty() == true)) {
+      recordInlineMarkup(this.pos, this.pos + markup.length)
+    }
   }
 
   @Suppress("ComplexMethod")
@@ -502,7 +515,12 @@ class LatexAnnotatedTextBuilder(
       var matchingCommandSignature: LatexCommandSignature? = null
 
       for (commandSignature: LatexCommandSignature in possibleCommandSignatures) {
-        val curMatch: String = commandSignature.matchFromPosition(this.code, this.pos)
+        val curMatch: String =
+          commandSignature.matchFromPosition(
+            this.code,
+            this.pos,
+            skipComments = (commandSignature.action == LatexCommandSignature.Action.Inline),
+          )
 
         if (curMatch.isNotEmpty() && (curMatch.length >= match.length)) {
           match = curMatch
@@ -595,6 +613,7 @@ class LatexAnnotatedTextBuilder(
       (this.inlineArgumentCloserPositions.last() < this.pos)
     ) {
       this.inlineArgumentCloserPositions.removeLast()
+      if (this.inlineArgumentDepth > 0) this.inlineArgumentDepth--
     }
 
     if (
@@ -605,21 +624,21 @@ class LatexAnnotatedTextBuilder(
     }
 
     this.inlineArgumentCloserPositions.removeLast()
-    recordInlineMarkup(this.pos, this.pos + 1)
     addMarkup(this.curString)
+    if (this.inlineArgumentDepth > 0) this.inlineArgumentDepth--
     return true
   }
 
   // The closing delimiter position comes from the existing argument matcher,
-  // which already skips backslash-escaped characters. Escaped delimiters are
-  // therefore not mistaken for the closer and are left to the normal parser's
-  // existing handling.
+  // which already skips backslash-escaped characters and, for inline commands,
+  // comments. Escaped delimiters are therefore not mistaken for the closer and
+  // are left to the normal parser's existing handling.
   private fun processInlineCommand(
     commandSignature: LatexCommandSignature,
     match: String,
   ) {
     val arguments: List<Pair<Int, Int>>? =
-      commandSignature.matchArgumentsFromPosition(this.code, this.pos)
+      commandSignature.matchArgumentsFromPosition(this.code, this.pos, skipComments = true)
 
     if ((arguments == null) || (arguments.size != 1)) {
       addMarkup(match)
@@ -629,7 +648,7 @@ class LatexAnnotatedTextBuilder(
     val argument: Pair<Int, Int> = arguments[0]
     val openingEndPos: Int = argument.first + 1
 
-    recordInlineMarkup(this.pos, openingEndPos)
+    this.inlineArgumentDepth++
     addMarkup(this.code.substring(this.pos, openingEndPos))
     this.inlineArgumentCloserPositions.addLast(argument.second - 1)
   }
